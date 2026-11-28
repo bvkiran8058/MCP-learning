@@ -12,9 +12,6 @@ import sys
 
 from a2a_bridge.server import serve
 from agents.registry import AGENTS
-from shared.logging_config import get_logger
-
-logger = get_logger(__name__)
 
 def main() -> None:
     """Read the agent name from the command line and serve it over A2A."""
@@ -24,7 +21,6 @@ def main() -> None:
         names = [name for name, a in AGENTS.items() if a.a2a_port]
         print(f"Usage: python run_agent_a2a.py <{' | '.join(names)}>")
         sys.exit(1)
-    logger.info("Selected A2A agent: %s", spec.name)
     serve(spec)
 
 

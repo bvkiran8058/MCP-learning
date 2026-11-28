@@ -14,10 +14,7 @@ import sys
 from langchain_core.messages import HumanMessage
 
 from agents.base import model_text
-from shared.logging_config import get_logger
 from supervisor.graph import build_supervisor
-
-logger = get_logger(__name__)
 
 DEFAULT_QUESTION = (
     "I spent 450 on lunch. Set a food budget of 5000 if there is none, then tell me how much is left. "
@@ -28,29 +25,19 @@ DEFAULT_QUESTION = (
 async def main() -> None:
     """Run the supervisor graph on the question and print the final answer."""
     question = " ".join(sys.argv[1:]) or DEFAULT_QUESTION
-    logger.info("Supervisor request started (question length: %d characters)", len(question))
     # try:
     #     graph = build_supervisor()
     #     result = await graph.ainvoke({"messages": [HumanMessage(content=question)]})
     #     answer = model_text(result["messages"][-1].content)
-    #     logger.info("Supervisor request completed (answer length: %d characters)", len(answer))
     #     print("\nAnswer:", answer)
-    # except Exception:
-    #     logger.exception("Supervisor request failed")
-    #     raise
-    try:
-        graph = build_supervisor()
-        while True:
-            question = input("Enter a question: ") or DEFAULT_QUESTION
-            if question == "quit":
-                break
-            result = await graph.ainvoke({"messages": [HumanMessage(content=question)]})
-            answer = model_text(result["messages"][-1].content)
-            logger.info("Supervisor request completed (answer length: %d characters)", len(answer))
-            print("\nAnswer:", answer)
-    except Exception:
-        logger.exception("Supervisor request failed")
-        raise
+    graph = build_supervisor()
+    while True:
+        question = input("Enter a question: ") or DEFAULT_QUESTION
+        if question == "quit":
+            break
+        result = await graph.ainvoke({"messages": [HumanMessage(content=question)]})
+        answer = model_text(result["messages"][-1].content)
+        print("\nAnswer:", answer)
 
 
 if __name__ == "__main__":

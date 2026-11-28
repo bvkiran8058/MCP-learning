@@ -18,9 +18,6 @@ from mcp.server.fastmcp import FastMCP
 
 from shared.auth import BearerAuth, load_tokens
 from shared.config import HOST
-from shared.logging_config import get_logger
-
-logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class Tool:
@@ -54,7 +51,6 @@ def build_app(spec: ServerSpec):
     """Create the MCP app for a spec, registers its tools, and wraps it with the token check."""
     mcp = FastMCP(spec.name, instructions=spec.instructions, host=HOST, port=spec.port)
     for tool in spec.tools:
-        logger.info("Registering MCP tool %s on server %s", tool.name, spec.name)
         mcp.tool()(tool.func)
     tool_scopes = {tool.name: tool.scope for tool in spec.tools}
     return BearerAuth(mcp.streamable_http_app(), load_tokens(), tool_scopes)
@@ -62,6 +58,4 @@ def build_app(spec: ServerSpec):
 
 def serve(spec: ServerSpec) -> None:
     """Start the server for a spec. This call blocks until you stop it with Ctrl+C."""
-    logger.info("Starting MCP server %s at %s:%d", spec.name, HOST, spec.port)
     uvicorn.run(build_app(spec), host=HOST, port=spec.port)
-    logger.info("MCP server %s stopped", spec.name)
