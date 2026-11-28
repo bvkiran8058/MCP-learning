@@ -1,3 +1,4 @@
 .env
 __pycache__/
 money_data.json
+logs/

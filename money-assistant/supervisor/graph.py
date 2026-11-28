@@ -16,7 +16,9 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from a2a_bridge.client import ask_agent
 from agents.base import build_model
 from agents.registry import AGENTS
+from shared.logging_config import get_logger
 
+logger = get_logger(__name__)
 SUPERVISOR_PROMPT = (
     "You coordinate specialist agents. Split the user's request into parts, ask the agent "
     "that owns each part, then reply with one short combined answer that includes the numbers."
@@ -45,11 +47,14 @@ def build_supervisor(model=None):
     """Build the LangGraph graph: supervisor node, call_agents node, and the loop between them."""
     agents = a2a_agents()
     tools = [agent_tool(name, spec) for name, spec in agents.items()]
+    logger.info("Building supervisor with %d available agent(s)", len(agents))
     llm = (model or build_model()).bind_tools(tools)
 
     async def supervisor(state: MessagesState):
         """Ask the model what to do next. It either calls agent tools or answers."""
+        logger.info("Supervisor: sending model request")
         reply = await llm.ainvoke([SystemMessage(content=SUPERVISOR_PROMPT), *state["messages"]])
+        logger.info("Supervisor: model response contains %d agent call(s)", len(reply.tool_calls))
         return {"messages": [reply]}
 
     async def call_agents(state: MessagesState):
@@ -58,9 +63,12 @@ def build_supervisor(model=None):
         for call in state["messages"][-1].tool_calls:
             spec = agents.get(call["name"])
             if spec is None:
+                logger.warning("Supervisor received request for unavailable agent tool %s", call["name"])
                 text = f"No agent is available for {call['name']}."
             else:
+                logger.info("Supervisor: calling agent %s over A2A", spec.name)
                 text = await ask_agent(spec.a2a_port, call["args"]["question"])
+                logger.info("Supervisor: agent %s returned (%d characters)", spec.name, len(text))
             results.append(ToolMessage(content=text, tool_call_id=call["id"]))
         return {"messages": results}
 
@@ -74,4 +82,5 @@ def build_supervisor(model=None):
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", route)
     graph.add_edge("call_agents", "supervisor")
+    logger.info("Supervisor graph compiled")
     return graph.compile()

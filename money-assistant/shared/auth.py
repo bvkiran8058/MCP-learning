@@ -16,7 +16,9 @@ import json
 import os
 
 from shared.config import TOKEN_SCOPES
+from shared.logging_config import get_logger
 
+logger = get_logger(__name__)
 
 def load_tokens() -> dict[str, set[str]]:
     """
@@ -30,6 +32,7 @@ def load_tokens() -> dict[str, set[str]]:
         value = os.environ.get(env_name)
         if value:
             tokens[value] = scopes
+    logger.info("Loaded %d configured MCP token(s)", len(tokens))
     return tokens
 
 
@@ -57,18 +60,22 @@ class BearerAuth:
         headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
         auth = headers.get("authorization", "")
         if not auth.startswith("Bearer "):
+            logger.warning("MCP request rejected: missing bearer token")
             return await self._reply(send, 401, "Missing bearer token", challenge=True)
 
         granted = self._scopes_for(auth[len("Bearer "):])
         if granted is None:
+            logger.warning("MCP request rejected: invalid bearer token")
             return await self._reply(send, 401, "Invalid token", challenge=True)
 
         body = await self._read_body(receive)
         if self._is_forbidden(body, granted):
             tool = _tool_name(body)
+            logger.warning("MCP request rejected: token lacks permission for tool %s", tool)
             return await self._reply(send, 403, f"Token does not allow the tool {tool!r}")
 
         # The MCP app reads the body itself, so hand it the same bytes again.
+        logger.info("Authenticated MCP request accepted")
         return await self.app(scope, _replay(body, receive), send)
 
     def _scopes_for(self, token: str) -> set[str] | None:

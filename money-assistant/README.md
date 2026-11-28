@@ -78,6 +78,17 @@ python test_auth.py              # optional: checks the auth rules
 python run_supervisor.py "I spent 450 on lunch. How much is left in food?"
 ```
 
+## Application logs
+
+The application writes a detailed log to `logs/money-assistant.log`. Each line
+includes the timestamp, severity, source filename and line number, function, and
+event, so you can follow the flow between the supervisor, A2A agents, MCP servers,
+and data store. The `logs/` directory is created automatically and is excluded
+from Git.
+
+Logs record operational steps, not prompts, tokens, tool arguments, or financial
+values. Keep the log file private because it still reveals application activity.
+
 ## How to add things
 
 **A new tool** (in an existing server)

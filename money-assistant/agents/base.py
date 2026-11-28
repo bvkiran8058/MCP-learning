@@ -19,8 +19,10 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from mcp_servers.registry import SERVERS
 from shared.config import GEMINI_MODEL
+from shared.logging_config import get_logger
 
 MAX_ROUNDS = 10  # stop after this many model turns, so a loop cannot run forever
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class AgentSpec:
 
 def build_model():
     """Create the Gemini chat model. The key is read from GOOGLE_API_KEY in .env."""
+    logger.info("Creating chat model %s", GEMINI_MODEL)
     return init_chat_model(f"google_genai:{GEMINI_MODEL}", temperature=0)
 
 
@@ -48,12 +51,16 @@ async def connect_servers(stack: AsyncExitStack, agent: AgentSpec) -> dict[str, 
     """
     token = os.environ.get(agent.token_env, "")
     if not token:
+        logger.error("Cannot connect agent %s: token variable %s is missing", agent.name, agent.token_env)
         raise RuntimeError(f"{agent.token_env} is missing from .env")
 
     connections = {}
     for key in agent.servers:
+        logger.info("Agent %s connecting to MCP server %s", agent.name, key)
         client = await stack.enter_async_context(Client(SERVERS[key].url, auth=token))
-        connections[key] = {"client": client, "tools": await client.list_tools()}
+        tools = await client.list_tools()
+        connections[key] = {"client": client, "tools": tools}
+        logger.info("Connected to MCP server %s; discovered %d tools", key, len(tools))
     return connections
 
 
@@ -69,6 +76,7 @@ def build_tool_schemas(connections: dict[str, dict]) -> list[dict]:
                     "parameters": tool.inputSchema,
                 }
             )
+    logger.info("Built model schemas for %d MCP tools", len(schemas))
     return schemas
 
 
@@ -97,20 +105,33 @@ async def run_tool_agent(agent: AgentSpec, question: str, model=None) -> str:
     Answer one question with an agent: the model may call its MCP tools, and this
     loop runs those calls and feeds the results back until the model gives an answer.
     """
-    async with AsyncExitStack() as stack:
-        connections = await connect_servers(stack, agent)
-        llm = (model or build_model()).bind_tools(build_tool_schemas(connections))
-        messages = [SystemMessage(content=agent.instructions), HumanMessage(content=question)]
+    logger.info("Agent %s started a request (question length: %d characters)", agent.name, len(question))
+    try:
+        async with AsyncExitStack() as stack:
+            connections = await connect_servers(stack, agent)
+            llm = (model or build_model()).bind_tools(build_tool_schemas(connections))
+            messages = [SystemMessage(content=agent.instructions), HumanMessage(content=question)]
 
-        for _ in range(MAX_ROUNDS):
-            reply = await llm.ainvoke(messages)
-            messages.append(reply)
-            if not reply.tool_calls:
-                return model_text(reply.content)
+            for round_number in range(1, MAX_ROUNDS + 1):
+                logger.info("Agent %s: sending model request, round %d/%d", agent.name, round_number, MAX_ROUNDS)
+                reply = await llm.ainvoke(messages)
+                messages.append(reply)
+                if not reply.tool_calls:
+                    answer = model_text(reply.content)
+                    logger.info("Agent %s finished with a text response (%d characters)", agent.name, len(answer))
+                    return answer
 
-            for call in reply.tool_calls:
-                client = find_client(connections, call["name"])
-                result = await client.call_tool(call["name"], call["args"], raise_on_error=False)
-                messages.append(ToolMessage(content=tool_result_text(result), tool_call_id=call["id"]))
+                logger.info("Agent %s: model requested %d tool call(s)", agent.name, len(reply.tool_calls))
+                for call in reply.tool_calls:
+                    logger.info("Agent %s: calling MCP tool %s", agent.name, call["name"])
+                    client = find_client(connections, call["name"])
+                    result = await client.call_tool(call["name"], call["args"], raise_on_error=False)
+                    result_text = tool_result_text(result)
+                    logger.info("MCP tool %s returned (%d characters)", call["name"], len(result_text))
+                    messages.append(ToolMessage(content=result_text, tool_call_id=call["id"]))
 
-    return "Stopped: the agent did not finish within the allowed number of steps."
+        logger.warning("Agent %s reached the %d-round limit without a final response", agent.name, MAX_ROUNDS)
+        return "Stopped: the agent did not finish within the allowed number of steps."
+    except Exception:
+        logger.exception("Agent %s request failed", agent.name)
+        raise
